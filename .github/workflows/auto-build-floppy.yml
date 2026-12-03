@@ -159,6 +159,14 @@ jobs:
             echo "::error::96/48 Hz display mode nodes are still in the p3s DTS files listed above"
             exit 1
           fi
+          # Android 17 needs these 5.4 backports. They were our patches 0003-0016 until upstream
+          # took them in on 2026-11-21, so nothing applies them any more: stop if upstream drops them.
+          grep -q '"securityfs"' security/selinux/hooks.c \
+            || { echo "::error::genfscon labeling for securityfs is gone from security/selinux/hooks.c"; exit 1; }
+          grep -q 'define CAP_CHECKPOINT_RESTORE' include/uapi/linux/capability.h \
+            || { echo "::error::CAP_CHECKPOINT_RESTORE is gone from include/uapi/linux/capability.h"; exit 1; }
+          grep -q 'CLONE_CLEAR_SIGHAND' include/uapi/linux/sched.h && grep -q 'set_tid_size' include/uapi/linux/sched.h \
+            || { echo "::error::clone3 CLONE_CLEAR_SIGHAND/set_tid is gone from include/uapi/linux/sched.h"; exit 1; }
 
       - name: Cache toolchain + ccache
         if: steps.gate.outputs.build == 'true'
@@ -170,6 +178,44 @@ jobs:
           key: floppy-tc-ccache-${{ steps.up.outputs.short }}-p${{ steps.up.outputs.pid }}
           restore-keys: |
             floppy-tc-ccache-
+
+      - name: Pin AOSP clang
+        if: steps.gate.outputs.build == 'true'
+        timeout-minutes: 45
+        env:
+          CLANG_PIN: clang-r614150   # clang 23.0.1; every kernel on the phone so far was built with it
+        run: |
+          set -o pipefail
+          # build/scripts/tc.sh downloads the NEWEST clang-rNNNNNN from the AOSP mirror whenever
+          # toolchains/aospclang is missing, and the cache above is gone after 7 days without a
+          # build. The newest is clang 24 (r639965, on the mirror since 2026-11-25), which breaks
+          # this tree: arch/arm64/lib/xor-neon.c stops with "conflicting types for
+          # '__arm_set_fpm_lscale'". tc.sh uses whatever aospclang it finds, so put the pinned one
+          # there first. Raise the pin only together with a test build.
+          tc=toolchains/aospclang
+          want="based on ${CLANG_PIN#clang-}"
+          if [ -d "$tc" ] && ! grep -qF "$want" "$tc/AndroidVersion.txt" 2>/dev/null; then
+            echo "Cached toolchain is not ${CLANG_PIN} ($(head -2 "$tc/AndroidVersion.txt" 2>/dev/null | tr '\n' ' ')); replacing it"
+            rm -rf "$tc"
+          fi
+          if [ ! -d "$tc" ]; then
+            url="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/mirror-goog-main-llvm-toolchain-source/${CLANG_PIN}.tar.gz"
+            # The archive is generated on the fly and cannot be resumed, so a broken transfer
+            # restarts from scratch, and one that stalls is dropped instead of eating the job.
+            for i in 1 2 3; do
+              rm -rf "$tc"; mkdir -p "$tc"
+              curl -fsSL --retry 3 --speed-limit 10240 --speed-time 300 "$url" | tar -xz -C "$tc" && break
+              [ "$i" = 3 ] && { echo "::error::could not download ${CLANG_PIN}"; exit 1; }
+              echo "Download attempt $i failed; retrying in 30 s"
+              sleep 30
+            done
+            # The two stubs tc.sh adds after its own download.
+            for f in aarch64-linux-gnu-elfedit arm-linux-gnueabi-elfedit; do
+              touch "$tc/bin/$f" && chmod +x "$tc/bin/$f"
+            done
+          fi
+          grep -qF "$want" "$tc/AndroidVersion.txt" || { echo "::error::toolchains/aospclang is not ${CLANG_PIN}"; exit 1; }
+          echo "Toolchain: $(head -2 "$tc/AndroidVersion.txt" | tr '\n' ' ')"
 
       - name: (Optional) Enable KPM Image patch
         if: steps.gate.outputs.build == 'true' && env.ENABLE_KPM_PATCH == 'true'
