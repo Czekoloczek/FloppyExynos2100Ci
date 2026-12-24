@@ -1,0 +1,40 @@
+From 9f5e043dbcd6c1bd88e15568483bcae39b925941 Mon Sep 17 00:00:00 2001
+From: czekoloczek <czekoloczek@pierdolnik.xyz>
+Date: Thu, 24 Dec 2026 13:55:24 +0100
+Subject: [PATCH] bakasu: initialize susfs with manual hooks too
+
+ksu_hook_init() calls susfs_init() only when the inline susfs hooks are
+the selected hook type. Floppy enables CONFIG_KSU_MANUAL_HOOK and
+CONFIG_KSU_SUSFS together, so susfs_init() never runs and
+susfs_extra_works stays zeroed.
+
+The first app spawn then queues an uninitialized work item, which trips
+the WARN_ON(!list_empty(&work->entry)) in __queue_work(). The pending bit
+stays set after that, so the work never runs and paths added with
+CMD_SUSFS_ADD_SUS_PATH_LOOP are never flagged.
+
+Call susfs_init() in the manual hook branch as well.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/sukisu/kernel/core/init.c | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/drivers/sukisu/kernel/core/init.c b/drivers/sukisu/kernel/core/init.c
+index 38288feac0b2..749e9a4809c9 100644
+--- a/drivers/sukisu/kernel/core/init.c
++++ b/drivers/sukisu/kernel/core/init.c
+@@ -116,6 +116,10 @@ static inline void __init ksu_hook_init(void)
+ #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 8, 0)
+     ksu_lsm_hook_built_in_init();
+ #endif
++#ifdef CONFIG_KSU_SUSFS
++    // Floppy builds manual hooks and susfs together, so the branch below is never reached
++    susfs_init();
++#endif
+ #elif defined(CONFIG_KSU_SUSFS)
+ #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 8, 0)
+     ksu_lsm_hook_built_in_init();
+-- 
+2.98.0
+

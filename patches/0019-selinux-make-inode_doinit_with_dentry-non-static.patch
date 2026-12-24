@@ -1,0 +1,36 @@
+From 84d7aa0839bf4278d79b64f569414870629eb41f Mon Sep 17 00:00:00 2001
+From: czekoloczek <czekoloczek@pierdolnik.xyz>
+Date: Thu, 24 Dec 2026 13:02:00 +0100
+Subject: [PATCH] selinux: make inode_doinit_with_dentry() non-static
+
+BakaSU since 5a0e8dd6 calls it from its SELinux hiding code and stops the
+build when the function is still static.
+---
+ security/selinux/hooks.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/security/selinux/hooks.c b/security/selinux/hooks.c
+index 8f001d50a5e3..4510c960b4af 100644
+--- a/security/selinux/hooks.c
++++ b/security/selinux/hooks.c
+@@ -280,7 +280,7 @@ static int inode_alloc_security(struct inode *inode)
+ 	return 0;
+ }
+ 
+-static int inode_doinit_with_dentry(struct inode *inode, struct dentry *opt_dentry);
++int inode_doinit_with_dentry(struct inode *inode, struct dentry *opt_dentry);
+ 
+ /*
+  * Try reloading inode security labels that have been marked as invalid.  The
+@@ -1475,7 +1475,7 @@ static int inode_doinit_use_xattr(struct inode *inode, struct dentry *dentry,
+ }
+ 
+ /* The inode's security attributes must be initialized before first use. */
+-static int inode_doinit_with_dentry(struct inode *inode, struct dentry *opt_dentry)
++int inode_doinit_with_dentry(struct inode *inode, struct dentry *opt_dentry)
+ {
+ 	struct superblock_security_struct *sbsec = NULL;
+ 	struct inode_security_struct *isec = selinux_inode(inode);
+-- 
+2.98.0
+
